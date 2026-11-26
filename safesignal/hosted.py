@@ -68,12 +68,12 @@ def hosted_runtime(config, data_dir, enable_faults=False):
         keys={kid:secret_key(key) for kid,key in config.get('evidence_keys',{}).items()}
         if any(not key or key==mfa_key for key in keys.values()):
             raise ValueError('Provide dedicated, nonempty evidence keys.')
+        identity.mfa=MFA(identity,mfa_key)
         if config.get('release_demo_accounts'):
             if not settings['hosted'] or not config.get('ephemeral_storage') or not mfa_key or identity.mail:
                 raise ValueError('The hosted classroom fixture requires ephemeral hosting, an MFA key and disabled registration.')
             from .release_demo import provision
             provision(identity,config['release_demo_accounts'])
-        identity.mfa=MFA(identity,mfa_key)
         identity.monitor=Monitor(identity,config.get('security_rules'))
         cases=Cases(identity)
         evidence_store=Evidence(cases,keys,config.get('evidence_active','v1'),

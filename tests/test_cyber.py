@@ -292,3 +292,28 @@ def test_ephemeral_hosted_release_reseeds_private_accounts_with_mfa(tmp_path):
             assert clients['student'].get('/sender/trust-lab',base_url=hosted).status_code==404
             assert client.get('/responder/security-alerts',base_url=hosted).location=='/responder/mfa'
             assert client.get('/healthz',base_url=hosted).json=={'ready':True}
+
+def test_hosted_password_reset_updates_existing_profiles(tmp_path):
+    import json
+    from safesignal.release_demo import provision
+
+    identity = Identity(tmp_path/'server.sqlite','fixture-key')
+    identity.mfa = MFA(identity,b'm'*32)
+    email='0000000011@mail.jiit.ac.in'
+    old='Synthetic original password'
+    new='Synthetic replacement password'
+    accounts={email:identity.hash_password(old),
+              '0000000012@mail.jiit.ac.in':identity.hash_password('Synthetic second password')}
+    provision(identity,json.dumps(accounts))
+    student=identity.login(email,old,'student')
+    pending=identity.login(email,old,'responder',pending=True,profile='reviewer')
+    provision(identity,json.dumps(accounts))
+    assert identity.user(student) and identity.mfa.pending(pending)
+    accounts[email]=identity.hash_password(new)
+    provision(identity,json.dumps(accounts))
+    assert identity.user(student) is None
+    assert identity.mfa.pending(pending) is None
+    assert identity.login(email,old,'student') is None
+    assert identity.login(email,new,'student')
+    for profile in ('responder','reviewer'):
+        assert identity.login(email,new,'responder',pending=True,profile=profile)

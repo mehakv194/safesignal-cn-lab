@@ -38,12 +38,17 @@ def provision(identity, raw):
             for name,(role,team) in PROFILES.items():
                 uid = str(uuid5(NAMESPACE_URL, f'securesignal:classroom:{email}:{name}'))
                 storage_email = f'{uid}@demo.invalid'
-                old = db.execute('SELECT email,role,team,verified,disabled FROM users WHERE id=?',(uid,)).fetchone()
-                if old and tuple(old) != (storage_email,role,team,1,0):
+                old = db.execute('SELECT email,role,team,verified,disabled,password_hash FROM users WHERE id=?',(uid,)).fetchone()
+                if old and tuple(old)[:5] != (storage_email,role,team,1,0):
                     raise ValueError('A configured demo profile conflicts with an existing profile.')
                 if not old:
                     db.execute('INSERT INTO users(id,email,password_hash,role,team,verified,created) VALUES(?,?,?,?,?,1,?)',
                                (uid,storage_email,password_hash,role,team,identity.clock()))
+                elif old['password_hash'] != password_hash:
+                    db.execute('UPDATE users SET password_hash=? WHERE id=?',(password_hash,uid))
+                    db.execute('DELETE FROM mfa_sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id=?)',(uid,))
+                    db.execute('DELETE FROM sessions WHERE user_id=?',(uid,))
+                    db.execute('DELETE FROM mfa_pending WHERE user_id=?',(uid,))
                 profiles[(email,name)] = uid
         active = set(profiles.values())
         existing = db.execute("SELECT id FROM users WHERE email LIKE '%@demo.invalid'").fetchall()
