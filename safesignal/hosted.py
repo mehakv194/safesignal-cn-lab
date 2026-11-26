@@ -155,31 +155,36 @@ def main():
         raise ValueError('Configure explicit SAFESIGNAL_ALLOWED_HOSTS')
     config['allowed_hosts'] = tuple(hosts)
     config['identity'] = True
+    data_dir = Path(os.environ['SAFESIGNAL_DATA_DIR'])
+    config['ephemeral_storage'] = os.environ.get('SAFESIGNAL_EPHEMERAL_STORAGE')=='1'
+    # The named public classroom site must never open the private cyber database.
+    if config['ephemeral_storage'] and os.environ.get('RENDER_EXTERNAL_HOSTNAME')=='safesignal-campus.onrender.com':
+        from argon2 import PasswordHasher
+        hasher = PasswordHasher()
+        config.update(mail=None, demo_accounts={
+            'student': hasher.hash('Student-network-demo'),
+            'responder': hasher.hash('Responder-network-demo'),
+        })
+        data_dir /= 'public-network-classroom'
+    else:
+        configure_secure_signal(config)
+    with hosted_runtime(config, data_dir) as app:
+        # Only Render ingress reaches this listener. Trust its scheme, never forwarded host.
+        serve(app,host='0.0.0.0',port=int(os.environ.get('PORT','10000')),threads=8,
+              trusted_proxy='*',trusted_proxy_count=1,
+              trusted_proxy_headers={'x-forwarded-proto'},
+              max_request_body_size=5*1024**2+65536,inbuf_overflow=5*1024**2+131072)
+
+
+def configure_secure_signal(config):
     config['mail'] = configured_mail() if os.environ.get('SAFESIGNAL_REGISTRATION_ENABLED')=='1' else None
     config.update(cyber=True,mfa_key=os.environ.get('SECURESIGNAL_MFA_KEY'),
                   release_demo_accounts=os.environ.get('SECURESIGNAL_RELEASE_DEMO_ACCOUNTS'),
                   evidence_keys=json.loads(os.environ.get('SECURESIGNAL_EVIDENCE_KEYS','{}')),
                   evidence_active=os.environ.get('SECURESIGNAL_EVIDENCE_ACTIVE','v1'),
                   durable_evidence=os.environ.get('SECURESIGNAL_DURABLE_EVIDENCE')=='1')
-    invite_file = Path(__file__).resolve().with_name('hosted_invite.json')
-    if invite_file.is_file() and not config.get('cyber'):
-        config['student_invite'] = json.loads(invite_file.read_text(encoding='utf-8'))
-    responder_invite = invite_file.with_name('hosted_responder_invite.json')
-    if responder_invite.is_file() and not config.get('cyber'):
-        config['responder_invite'] = json.loads(responder_invite.read_text(encoding='utf-8'))
-    demo_file = invite_file.with_name('hosted_demo_accounts.json')
-    if demo_file.is_file() and not config.get('cyber'):
-        config['demo_accounts'] = json.loads(demo_file.read_text(encoding='utf-8'))
-    config['ephemeral_storage'] = os.environ.get('SAFESIGNAL_EPHEMERAL_STORAGE')=='1'
     if config['ephemeral_storage'] and (not config.get('release_demo_accounts') or not config.get('mfa_key')):
         raise ValueError('An ephemeral SecureSignal release requires private demo account configuration and an MFA key.')
-    data_dir = os.environ['SAFESIGNAL_DATA_DIR']
-    with hosted_runtime(config, data_dir, os.environ.get('ENABLE_DEMO_FAULTS') == '1') as app:
-        # Only Render ingress reaches this listener. Trust its scheme, never forwarded host.
-        serve(app,host='0.0.0.0',port=int(os.environ.get('PORT','10000')),threads=8,
-              trusted_proxy='*',trusted_proxy_count=1,
-              trusted_proxy_headers={'x-forwarded-proto'},
-              max_request_body_size=5*1024**2+65536,inbuf_overflow=5*1024**2+131072)
 
 
 if __name__ == '__main__':

@@ -159,3 +159,30 @@ def test_transfer_lab_shows_retry_then_same_responder_receipt(tmp_path, hosted):
             assert delayed in wait_for(sender_lab, 'Server receipt confirmed')
             assert time.monotonic() - started >= 1.5
             assert delayed in get(responder_lab).text
+
+def test_render_classroom_uses_only_original_accounts_and_separate_storage(tmp_path, monkeypatch):
+    import waitress
+    from safesignal.hosted import main
+
+    host='safesignal-campus.onrender.com'
+    for key, value in {
+        'RENDER_EXTERNAL_HOSTNAME':host, 'SAFESIGNAL_EPHEMERAL_STORAGE':'1',
+        'SAFESIGNAL_DATA_DIR':str(tmp_path), 'SAFESIGNAL_SESSION_SECRET':'k'*32,
+        'SAFESIGNAL_SENDER_TOKEN':'s'*32, 'SAFESIGNAL_RESPONDER_TOKEN':'r'*32,
+        'SECURESIGNAL_RELEASE_DEMO_ACCOUNTS':'not used in the public classroom',
+    }.items():
+        monkeypatch.setenv(key,value)
+    def check(app, **kwargs):
+        client=Client(app,Response)
+        base=f'https://{host}'
+        for index,(role,password) in enumerate((('sender','Student-network-demo'),('responder','Responder-network-demo')),1):
+            login=f'/{role}/login'
+            token=csrf(client.get(login,base_url=base))
+            response=client.post(login,base_url=base,data=dict(
+                csrf=token,email=f'{index:010}@mail.jiit.ac.in',password=password))
+            assert response.location==f'/{role}/'
+            assert 'Live Network Lab' in client.get(f'/{role}/?view=network',base_url=base).text
+    monkeypatch.setattr(waitress,'serve',check)
+    main()
+    assert not (tmp_path/'server.sqlite').exists()
+    assert (tmp_path/'public-network-classroom'/'password-demo'/'server.sqlite').exists()
